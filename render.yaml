@@ -1,0 +1,102 @@
+services:
+  - type: web
+    name: clipflow-ai
+    runtime: docker
+    region: oregon
+    plan: free
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    healthCheckPath: /healthz
+    envVars:
+      - key: API_INTERNAL_URL
+        fromService:
+          type: pserv
+          name: clipflow-api
+          property: hostport
+  - type: pserv
+    name: clipflow-api
+    runtime: docker
+    region: oregon
+    plan: 0.5c-512mb
+    dockerfilePath: ./infra/api.Dockerfile
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: APP_SECRET
+        generateValue: true
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: clipflow-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: clipflow-redis
+          property: connectionString
+      - key: MAX_UPLOAD_MB
+        value: "32"
+      - key: MAX_SOURCE_SECONDS
+        value: "180"
+      - key: MAX_RESOLUTION
+        value: "720"
+      - key: MAX_ACTIVE_JOBS
+        value: "2"
+      - key: MAX_DAILY_JOBS
+        value: "12"
+  - type: worker
+    name: clipflow-worker
+    runtime: docker
+    region: oregon
+    plan: 0.5c-512mb
+    dockerfilePath: ./infra/worker.Dockerfile
+    maxShutdownDelaySeconds: 300
+    envVars:
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: clipflow-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: clipflow-redis
+          property: connectionString
+      - key: MAX_SOURCE_SECONDS
+        value: "180"
+      - key: MAX_SOURCE_PIXELS
+        value: "2073600"
+      - key: FFMPEG_THREADS
+        value: "1"
+  - type: keyvalue
+    name: clipflow-redis
+    region: oregon
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+
+databases:
+  - name: clipflow-db
+    region: oregon
+    plan: free
+    ipAllowList: []

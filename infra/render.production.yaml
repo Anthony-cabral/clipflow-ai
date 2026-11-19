@@ -1,0 +1,125 @@
+services:
+  - type: web
+    name: clipflow-prod-ai
+    runtime: docker
+    region: oregon
+    plan: 0.5c-512mb
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    healthCheckPath: /healthz
+    envVars:
+      - key: API_INTERNAL_URL
+        fromService:
+          type: pserv
+          name: clipflow-prod-api
+          property: hostport
+  - type: pserv
+    name: clipflow-prod-api
+    runtime: docker
+    region: oregon
+    plan: 0.5c-512mb
+    dockerfilePath: ./infra/api.Dockerfile
+    preDeployCommand: alembic -c backend/alembic.ini upgrade head
+    envVars:
+      - key: MIGRATE_ON_START
+        value: "false"
+      - key: PORT
+        value: "8000"
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: APP_SECRET
+        generateValue: true
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: clipflow-prod-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: clipflow-prod-redis
+          property: connectionString
+      - key: MAX_UPLOAD_MB
+        value: "96"
+      - key: MAX_SOURCE_SECONDS
+        value: "600"
+      - key: MAX_RESOLUTION
+        value: "1080"
+      - key: MAX_ACTIVE_JOBS
+        value: "8"
+      - key: MAX_DAILY_JOBS
+        value: "80"
+  - type: worker
+    name: clipflow-prod-worker
+    runtime: docker
+    region: oregon
+    plan: 1c-2g
+    dockerfilePath: ./infra/worker.Dockerfile
+    maxShutdownDelaySeconds: 300
+    numInstances: 2
+    dockerCommand: celery -A backend.clipflow.queue:celery worker --loglevel=INFO --concurrency=1
+    envVars:
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: clipflow-prod-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: clipflow-prod-redis
+          property: connectionString
+      - key: MAX_SOURCE_SECONDS
+        value: "600"
+      - key: FFMPEG_THREADS
+        value: "2"
+  - type: worker
+    name: clipflow-prod-scheduler
+    runtime: docker
+    region: oregon
+    plan: 0.5c-512mb
+    dockerfilePath: ./infra/api.Dockerfile
+    numInstances: 1
+    dockerCommand: celery -A backend.clipflow.queue:celery beat --loglevel=INFO --schedule=/tmp/clipflow-beat
+    envVars:
+      - key: S3_BUCKET
+        value: unused-by-scheduler
+      - key: DATABASE_URL
+        fromDatabase:
+          name: clipflow-prod-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: clipflow-prod-redis
+          property: connectionString
+  - type: keyvalue
+    name: clipflow-prod-redis
+    region: oregon
+    plan: 256mb
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+
+databases:
+  - name: clipflow-prod-db
+    region: oregon
+    plan: 0.5c-1g
+    ipAllowList: []

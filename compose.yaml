@@ -1,0 +1,93 @@
+name: clipflow
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://clipflow:${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD}@db:5432/clipflow
+  REDIS_URL: redis://redis:6379/0
+  S3_BUCKET: ${S3_BUCKET:-clipflow-local}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_ENDPOINT_URL: http://storage:8333
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Define AWS_ACCESS_KEY_ID}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Define AWS_SECRET_ACCESS_KEY}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-64}
+  MAX_SOURCE_SECONDS: ${MAX_SOURCE_SECONDS:-600}
+  MAX_ACTIVE_JOBS: ${MAX_ACTIVE_JOBS:-3}
+  MAX_DAILY_JOBS: ${MAX_DAILY_JOBS:-25}
+  MAX_RESOLUTION: ${MAX_RESOLUTION:-1080}
+  FFMPEG_THREADS: ${FFMPEG_THREADS:-2}
+  RETENTION_HOURS: ${RETENTION_HOURS:-24}
+
+services:
+  frontend:
+    build: ./frontend
+    environment:
+      API_INTERNAL_URL: http://api:8000
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/api.Dockerfile
+    environment:
+      <<: *backend-env
+      APP_SECRET: ${APP_SECRET:?Define APP_SECRET}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Define ADMIN_PASSWORD}
+      S3_PUBLIC_ENDPOINT_URL: http://localhost:8333
+      COOKIE_SECURE: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      storage:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/worker.Dockerfile
+    environment:
+      <<: *backend-env
+    depends_on:
+      api:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: clipflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD}
+      POSTGRES_DB: clipflow
+    volumes: ["db-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "clipflow", "-d", "clipflow"]
+      interval: 3s
+      retries: 15
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 15
+
+  storage:
+    image: chrislusf/seaweedfs@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Define AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Define AWS_SECRET_ACCESS_KEY}
+      S3_BUCKET: ${S3_BUCKET:-clipflow-local}
+    ports: ["127.0.0.1:8333:8333"]
+    volumes: ["storage-data:/data"]
+
+volumes:
+  db-data:
+  storage-data:

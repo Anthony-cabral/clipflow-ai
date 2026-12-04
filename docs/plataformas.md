@@ -1,10 +1,10 @@
 # Plataformas y siguiente integración
 
-En Fase 1, los conectores de validación de enlaces extraen un identificador cuando el formato lo permite. El estado en vivo, los metadatos remotos y la autorización de reproducción se incorporan con SDK o APIs oficiales en la Fase 4. Una coincidencia de dominio indica de qué servicio es el enlace. Para procesar contenido ya autorizado usa la subida de MP4.
+Los conectores de validación de enlaces extraen un identificador cuando el formato lo permite. Para un video o directo específico de YouTube, ClipFlow muestra el reproductor oficial y permite elegir un tramo inicial y su duración. YouTube controla si el video se puede insertar y si el directo permite retroceder. Para exportar un MP4 se necesita un archivo de origen, que puede cargarse desde Crear clips.
 
 | Plataforma | Capacidades de Fase 1 | Trabajo pendiente |
 | --- | --- | --- |
-| YouTube y YouTube Live | Identificación de videos, directos, Shorts y canales compatibles | Metadatos autorizados y workflows de importación compatibles con los permisos de YouTube |
+| YouTube y YouTube Live | Identificación del enlace, reproductor integrado y vista de fragmentos por tiempo | Metadatos autorizados, detección automática y flujos para fuentes de video autorizadas |
 | Twitch | Identificación de canal, VOD o clip | Helix para metadatos/estado y medios según permisos y endpoint oficial |
 | Kick | Identificación de enlace de canal o grabación | API oficial de canales y directos, fuente autorizada cuando exista |
 | TikTok Live | Identificación de enlace de perfil o directo compatible | Metadatos y acceso audiovisual si una capacidad oficial aprobada lo permite |

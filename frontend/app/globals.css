@@ -102,6 +102,11 @@ p { color: var(--muted); line-height: 1.55; }
 .link-field input { width: 100%; min-width: 0; outline: none; background: transparent; color: var(--text); padding: 9px 0; }
 .link-field input::placeholder { color: #8193af; }
 .import-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 11px; }
+.youtube-preview { display: grid; gap: 10px; margin-top: 14px; }
+.youtube-preview iframe { width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; border-radius: 8px; background: #0b1426; }
+.youtube-preview p { font-size: 12px; }
+.youtube-preview .text-link { justify-self: start; }
+.youtube-range { display: grid; gap: 8px; }
 .text-link { display: inline-flex; align-items: center; gap: 5px; color: #80c8ff; font-size: 12px; font-weight: 650; white-space: nowrap; }
 .text-link:hover { color: white; }
 .notice { display: flex; gap: 8px; align-items: flex-start; border: 1px solid #3a5579; border-radius: 8px; background: #162844; color: #d4e7fc; padding: 10px; margin: 10px 0; overflow-wrap: anywhere; }

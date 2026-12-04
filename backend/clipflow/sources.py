@@ -8,10 +8,13 @@ class SourceRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
 
 
+YOUTUBE_VIDEO_ID = r"[A-Za-z0-9_-]{11}"
+
+
 def youtube(path, query):
-    if path == "/watch":
+    if path.rstrip("/") == "/watch":
         return parse_qs(query).get("v", [""])[0]
-    return (match(r"/(?:live/|shorts/|embed/)?([\w-]{11})", path)
+    return (match(rf"/(?:live/|shorts/|embed/)?({YOUTUBE_VIDEO_ID})", path)
             or match(r"/(@[\w.-]{2,64})(?:/live)?", path)
             or match(r"/channel/(UC[\w-]{22})(?:/live)?", path))
 
@@ -54,12 +57,23 @@ def identify(url):
     for platform, hosts, resolve in CONNECTORS:
         if parsed.hostname in hosts:
             identifier = resolve(parsed.path, parsed.query)
-            pattern = (r"(?:[\w-]{11}|@[\w.-]{2,64}|UC[\w-]{22})"
-                       if platform == "YouTube" and parsed.path != "/watch" else r"[\w.-]{1,100}")
-            if platform == "YouTube" and parsed.path == "/watch":
-                pattern = r"[\w-]{11}"
+            pattern = r"[\w.-]{1,100}"
+            if platform == "YouTube":
+                pattern = YOUTUBE_VIDEO_ID
+                if parsed.path.rstrip("/") != "/watch":
+                    pattern = rf"(?:{YOUTUBE_VIDEO_ID}|@[\w.-]{{2,64}}|UC[\w-]{{22}})"
             if not identifier or not re.fullmatch(pattern, identifier, re.ASCII):
                 raise ValueError(f"Introduce un enlace de video o transmisión válido de {platform}.")
+            if platform == "YouTube":
+                video_id = identifier if re.fullmatch(YOUTUBE_VIDEO_ID, identifier) else None
+                return {
+                    "platform": platform,
+                    "identifier": identifier,
+                    "import_available": False,
+                    "video_id": video_id,
+                    "message": ("Enlace de YouTube identificado."
+                                if video_id else "Pega el enlace del video o directo específico para abrir el reproductor."),
+                }
             return {
                 "platform": platform,
                 "identifier": identifier,

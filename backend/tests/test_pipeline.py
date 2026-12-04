@@ -83,6 +83,27 @@ def test_classification(url, platform):
 
 
 @pytest.mark.parametrize("url", [
+    "https://www.youtube.com/watch?v=abcdefghijk",
+    "https://youtu.be/abcdefghijk?si=shared",
+    "https://www.youtube.com/live/abcdefghijk",
+    "https://www.youtube.com/shorts/abcdefghijk",
+])
+def test_youtube_playback_from_video_link(client, url):
+    sign_in(client)
+    response = client.post("/api/sources/check", headers=action, json={"url": url})
+    assert response.status_code == 200
+    assert response.json()["video_id"] == "abcdefghijk"
+    assert response.json()["import_available"] is False
+    assert "MP4" not in response.json()["message"]
+
+
+def test_youtube_channel_requires_a_specific_video():
+    source = identify("https://www.youtube.com/@canal-prueba/live")
+    assert source["video_id"] is None
+    assert "directo específico" in source["message"]
+
+
+@pytest.mark.parametrize("url", [
     "http://www.youtube.com/watch?v=abcdefghijk",
     "https://www.youtube.com.evil.test/watch?v=abcdefghijk",
     "https://www.youtube.com:444/watch?v=abcdefghijk",

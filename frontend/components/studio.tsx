@@ -10,6 +10,7 @@ import {
   Send, Settings, SlidersHorizontal, UploadCloud, UsersRound, Video, X, Youtube, Zap,
 } from "lucide-react";
 import { Button } from "./ui/button";
+import { YouTubePreview } from "./youtube-preview";
 
 const navigation = [
   { label: "Dashboard", path: "", icon: LayoutDashboard },
@@ -107,7 +108,7 @@ function StatusBadge({ status }: { status: Status }) {
 }
 
 function SourceForm({ onUpload }: { onUpload?: () => void }) {
-  const [answer, setAnswer] = useState<{ platform?: string; message: string }>();
+  const [answer, setAnswer] = useState<{ platform?: string; video_id?: string | null; message: string }>();
   const [busy, setBusy] = useState(false);
   async function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -119,16 +120,17 @@ function SourceForm({ onUpload }: { onUpload?: () => void }) {
     finally { setBusy(false); }
   }
   return <section className="panel import-panel">
-    <div className="section-heading"><span className="tile-icon blue"><Link2 size={19}/></span><div><h2>Importar desde enlace</h2><p>Identifica la plataforma de tu video o directo.</p></div></div>
+    <div className="section-heading"><span className="tile-icon blue"><Link2 size={19}/></span><div><h2>Abrir enlace de video</h2><p>Reproduce un video de YouTube o identifica la plataforma de un directo.</p></div></div>
     <form className="source-form" onSubmit={check}>
       <label className="sr-only" htmlFor="source-url">Enlace del video</label>
       <div className="link-field"><Link2 size={17}/><input id="source-url" name="url" placeholder="https://youtube.com/watch?v=…" type="url" required maxLength={2048}/></div>
-      <Button variant="outline" disabled={busy}>{busy ? "Validando…" : "Validar enlace"}<ArrowRight size={16}/></Button>
+      <Button variant="outline" disabled={busy}>{busy ? "Abriendo…" : "Abrir enlace"}<ArrowRight size={16}/></Button>
     </form>
-    <div aria-live="polite">{answer && <Notice text={answer.message}/>}</div>
-    <div className="import-footer"><span>YouTube · Twitch · Kick · TikTok Live · Facebook</span>
+    <div aria-live="polite">{answer && !answer.video_id && <Notice text={answer.message}/>}</div>
+    {answer?.video_id && <YouTubePreview key={answer.video_id} videoId={answer.video_id}/>}
+    {answer?.platform !== "YouTube" && <div className="import-footer"><span>YouTube · Twitch · Kick · TikTok Live · Facebook</span>
       {onUpload ? <button onClick={onUpload} className="text-link"><UploadCloud size={16}/> Subir MP4</button>
-        : <Link href={href("crear")} className="text-link"><UploadCloud size={16}/> Subir MP4</Link>}</div>
+        : <Link href={href("crear")} className="text-link"><UploadCloud size={16}/> Subir MP4</Link>}</div>}
   </section>;
 }
 

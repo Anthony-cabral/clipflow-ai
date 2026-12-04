@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     s3_endpoint_url: str | None = None
     s3_public_endpoint_url: str | None = None
     s3_region: str = "us-east-1"
+    serve_media_through_api: bool = False
     cookie_secure: bool = True
     cors_origins: str = ""
     max_upload_mb: int = Field(default=64, ge=1, le=100)
@@ -19,6 +20,8 @@ class Settings(BaseSettings):
     max_active_jobs: int = Field(default=3, ge=1)
     max_daily_jobs: int = Field(default=25, ge=1)
     max_resolution: int = Field(default=1080, ge=720, le=1080)
+    max_auto_clips: int = Field(default=5, ge=1, le=20)
+    whisper_model: str = ""
     retention_hours: int = Field(default=24, ge=1)
     ffmpeg_threads: int = Field(default=2, ge=1, le=8)
 

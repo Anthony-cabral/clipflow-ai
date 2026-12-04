@@ -55,6 +55,8 @@ services:
         value: "2"
       - key: MAX_DAILY_JOBS
         value: "12"
+      - key: MAX_AUTO_CLIPS
+        value: "3"
   - type: worker
     name: clipflow-worker
     runtime: docker

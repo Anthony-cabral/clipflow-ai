@@ -13,7 +13,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
   const target = new URL("/api/" + path.join("/"), base.includes("://") ? base : "http://" + base);
   target.search = new URL(request.url).search;
   const headers = new Headers();
-  for (const name of ["cookie", "content-type", "content-length", "x-clipflow-action"]) {
+  for (const name of ["cookie", "content-type", "content-length", "x-clipflow-action", "range"]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
@@ -27,8 +27,14 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
       redirect: "manual",
     } as RequestInit & { duplex: "half" });
     const result = new Headers({ "cache-control": "no-store" });
-    const type = upstream.headers.get("content-type");
-    if (type) result.set("content-type", type);
+    for (const name of ["content-type", "content-range", "accept-ranges", "content-disposition"]) {
+      const value = upstream.headers.get(name);
+      if (value) result.set(name, value);
+    }
+    if (!upstream.headers.has("content-encoding")) {
+      const length = upstream.headers.get("content-length");
+      if (length) result.set("content-length", length);
+    }
     for (const cookie of upstream.headers.getSetCookie()) result.append("set-cookie", cookie);
     return new Response(upstream.body, { status: upstream.status, headers: result });
   } catch {

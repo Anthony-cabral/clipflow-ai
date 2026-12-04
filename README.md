@@ -5,13 +5,14 @@ Estudio web privado de clips en español. La Fase 1 procesa archivos MP4 con un 
 ## Funciones disponibles
 
 - Inicio de sesión de un administrador y navegación adaptable a móvil, tablet y escritorio.
-- Clasificación de enlaces de YouTube, Twitch, Kick, TikTok y Facebook, además de URLs HTTPS con extensión MP4. La clasificación es sintáctica y se ejecuta sin contactar la URL.
-- Subida de MP4 propio, vista previa de origen y recorte desde un segundo elegido. Exportación de 15, 30, 45 o 60 segundos en 9:16, 16:9 o 1:1. El formato predeterminado es vertical y de 30 segundos.
+- Clasificación de enlaces de YouTube, Twitch, Kick, TikTok y Facebook. Los enlaces de videos concretos de YouTube se pueden abrir con su reproductor integrado y visualizar por tramos.
+- Subida y vista previa de MP4. Detección automática de momentos por audio y movimiento, con transcripción opcional de Faster-Whisper, puntuación estimada y umbral configurable. También puedes recortar desde un segundo elegido.
+- Exportación de 15, 30, 45 o 60 segundos en 9:16, 16:9 o 1:1. El formato predeterminado es vertical y de 30 segundos.
 - Video original con fondo desenfocado o recorte centrado. Salida H.264, audio AAC si existe una pista de audio y MP4 de inicio rápido. La configuración define si se permite 1080p.
-- Cola persistida en PostgreSQL, etapas reales, historial, reproducción, descarga con URL firmada y métricas de actividad registradas.
+- Cola persistida en PostgreSQL, etapas reales, historial, reproducción, descarga y métricas de actividad registradas. El entorno local puede usar `SERVE_MEDIA_THROUGH_API=true` para servir los clips con la sesión del estudio cuando S3 solo es accesible desde la API.
 - Almacenamiento privado S3. El origen se retira al terminar el trabajo, y el MP4 exportado expira tras el período configurado. Celery Beat recupera trabajos en cola y limpia archivos de tareas terminales.
 
-La selección de momentos con IA, los subtítulos, los diseños con regiones, la importación directa de enlaces, el monitoreo, OAuth y la publicación están planificados en [PLAN.md](PLAN.md). Las pantallas de servicios pendientes indican cuándo estará disponible cada función.
+El análisis semántico avanzado, los subtítulos, los diseños con regiones, la importación directa de enlaces, el monitoreo, OAuth y la publicación están planificados en [PLAN.md](PLAN.md).
 
 ## Probar con Docker Compose
 

@@ -1,10 +1,23 @@
 import json
 import math
 import subprocess
+from dataclasses import dataclass
 
 
 class MediaError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class VideoInfo:
+    duration: float
+    index: int
+    audio_index: int | None
+
+
+def media_input(path, threads):
+    return ["-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0",
+            "-threads", str(threads), "-i", str(path)]
 
 
 def inspect_video(path, max_duration, max_pixels):
@@ -26,7 +39,8 @@ def inspect_video(path, max_duration, max_pixels):
         raise MediaError(f"El video debe durar como máximo {max_duration} segundos.")
     if not (2 <= width <= 4096 and 2 <= height <= 4096 and width * height <= max_pixels):
         raise MediaError("La resolución del archivo supera el límite admitido.")
-    return duration, video["index"]
+    audio = next((stream["index"] for stream in probe["streams"] if stream["codec_type"] == "audio"), None)
+    return VideoInfo(duration, video["index"], audio)
 
 
 def dimensions(aspect, resolution):
@@ -34,12 +48,11 @@ def dimensions(aspect, resolution):
     return {"9:16": (resolution, long_side), "16:9": (long_side, resolution), "1:1": (resolution, resolution)}[aspect]
 
 
-def render_clip(source, target, *, start, duration, aspect, resolution, template, threads, max_duration, max_pixels, on_validated=lambda: None):
-    length, index = inspect_video(source, max_duration, max_pixels)
-    if start + duration > length + 0.05:
+def render_clip(source, target, *, video, start, duration, aspect, resolution, template, threads):
+    if start + duration > video.duration + 0.05:
         raise MediaError("El video no tiene suficiente duración desde ese punto. Ajusta el inicio o la duración.")
 
-    on_validated()
+    index = video.index
     width, height = dimensions(aspect, resolution)
     size = f"{width}:{height}"
     if template == "center":
@@ -56,8 +69,7 @@ def render_clip(source, target, *, start, duration, aspect, resolution, template
     try:
         subprocess.run(
             ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-filter_complex_threads", str(threads),
-             "-ss", str(start), "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0",
-             "-threads", str(threads), "-i", str(source), "-t", str(duration),
+             "-ss", str(start), *media_input(source, threads), "-t", str(duration),
              "-filter_complex", graph, "-map", "[v]", "-map", "0:a:0?",
              "-map_metadata", "-1", "-map_chapters", "-1", "-r", "30", "-pix_fmt", "yuv420p",
              "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-threads", str(threads),

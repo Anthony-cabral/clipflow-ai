@@ -3,6 +3,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY backend/requirements.txt backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt && useradd --create-home clipflow
+ARG INSTALL_WHISPER=false
+COPY backend/requirements-whisper.txt backend/requirements-whisper.txt
+RUN if [ "$INSTALL_WHISPER" = "true" ]; then pip install --no-cache-dir -r backend/requirements-whisper.txt; fi
 COPY --chown=clipflow:clipflow backend backend
 COPY --chown=clipflow:clipflow workers workers
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*

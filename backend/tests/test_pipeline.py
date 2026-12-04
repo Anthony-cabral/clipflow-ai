@@ -67,6 +67,62 @@ def sign_in(client):
     assert "HttpOnly" in response.headers["set-cookie"]
 
 
+@pytest.fixture(scope="module")
+def highlight_source(tmp_path_factory):
+    path = tmp_path_factory.mktemp("media") / "moments.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:size=320x180:rate=15",
+        "-f", "lavfi", "-i", "sine=frequency=440", "-af",
+        "volume='if(between(t,5,11)+between(t,31,37),4,0)':eval=frame",
+        "-t", "50", "-c:v", "libx264", "-c:a", "aac", str(path),
+    ], check=True, timeout=30)
+    return path.read_bytes()
+
+
+def test_automatic_batch_selects_two_distinct_moments_and_streams(client, monkeypatch, highlight_source):
+    sign_in(client)
+    monkeypatch.setattr(main.celery, "send_task", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main.cfg, "serve_media_through_api", True)
+    response = client.post(upload_path + "&mode=automatic&max_clips=3&min_score=55&template=center",
+                           content=highlight_source, headers=upload_headers)
+    assert response.status_code == 202, response.text
+    job_path = "/api/jobs/" + response.json()["id"]
+    tasks.render(response.json()["id"])
+    job = client.get(job_path).json()
+    assert job["status"] == "ready", job
+    assert len(job["clips"]) == 2
+    starts = sorted(clip["start"] for clip in job["clips"])
+    assert starts[0] <= 8 < starts[0] + 15
+    assert starts[1] <= 34 < starts[1] + 15
+    assert starts[0] + 15 <= starts[1]
+    assert all(55 <= clip["score"] <= 100 for clip in job["clips"])
+    assert client.get("/api/stats").json()["generated"] == 2
+    url = client.get(job_path + "/media?clip=2&download=true").json()["url"]
+    result = client.get(url, headers={"Range": "bytes=0-63"})
+    assert result.status_code == 206
+    assert result.headers["content-range"].startswith("bytes 0-63/")
+    assert result.headers["content-disposition"].startswith("attachment;")
+    assert result.content[4:8] == b"ftyp"
+    assert client.get(job_path + "/media?clip=3").status_code == 404
+    client.post("/api/logout", headers=action)
+    assert client.get(url).status_code == 401
+
+
+def test_automatic_batch_respects_threshold(client, monkeypatch, highlight_source):
+    sign_in(client)
+    monkeypatch.setattr(main.celery, "send_task", lambda *args, **kwargs: None)
+    response = client.post(upload_path + "&mode=automatic&max_clips=3&min_score=100",
+                           content=highlight_source, headers=upload_headers)
+    assert response.status_code == 202, response.text
+    id = response.json()["id"]
+    tasks.render(id)
+    job = client.get("/api/jobs/" + id).json()
+    assert job["status"] == "no_matches", job
+    assert job["clips"] == []
+    assert job["output_bytes"] == 0
+    assert client.get("/api/stats").json()["generated"] == 0
+
+
 @pytest.mark.parametrize("url,platform", [
     ("https://youtu.be/abcdefghijk", "YouTube"),
     ("https://www.youtube.com/live/abcdefghijk", "YouTube"),

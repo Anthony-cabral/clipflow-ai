@@ -27,12 +27,15 @@ const navigation = [
 ];
 
 const states = {
-  uploading: "Subiendo", queued: "En cola", validating: "Validando MP4", rendering: "Renderizando",
-  saving: "Guardando clip", ready: "Completado", failed: "Fallido",
+  uploading: "Subiendo", queued: "En cola", validating: "Validando MP4", analyzing: "Buscando momentos",
+  rendering: "Renderizando", saving: "Guardando clips", ready: "Completado",
+  no_matches: "Sin momentos seleccionados", failed: "Fallido",
 } as const;
 type Status = keyof typeof states;
+type Highlight = { number: number; start: number; score: number };
 type Job = {
   id: string; title: string; status: Status; start: number; duration: number; aspect: string;
+  mode: "manual" | "automatic"; clips: Highlight[]; min_score: number;
   resolution: number; template: string; input_bytes: number; output_bytes: number; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null; deleted_at: string | null;
 };
@@ -40,7 +43,7 @@ type Stats = {
   generated: number; failed: number; active: number; storage_bytes: number; average_seconds: number | null;
   live: number; published: number; streamers: number; by_platform: Record<string, number>;
 };
-type Session = { max_upload_mb: number; max_source_seconds: number; max_resolution: number };
+type Session = { max_upload_mb: number; max_source_seconds: number; max_resolution: number; max_auto_clips: number };
 const platforms = [
   { name: "Facebook", icon: Facebook, copy: "Páginas de Facebook y publicación de Reels", color: "blue" },
   { name: "Instagram", icon: Instagram, copy: "Cuentas profesionales y publicación de Reels", color: "purple" },
@@ -192,6 +195,7 @@ function CreateClip({ session, initialTemplate }: { session: Session; initialTem
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [mode, setMode] = useState<Job["mode"]>("automatic");
 
   useEffect(() => {
     if (!file) return;
@@ -215,8 +219,14 @@ function CreateClip({ session, initialTemplate }: { session: Session; initialTem
     event.preventDefault();
     if (!file || !confirmed || busy) return;
     const form = new FormData(event.currentTarget);
-    const query = new URLSearchParams({ authorized: "true" });
-    for (const key of ["title", "start", "duration", "aspect", "resolution", "template"]) query.set(key, String(form.get(key)));
+    const query = new URLSearchParams({ authorized: "true", mode });
+    for (const key of ["title", "duration", "aspect", "resolution", "template"]) query.set(key, String(form.get(key)));
+    if (mode === "automatic") {
+      query.set("max_clips", String(form.get("max_clips")));
+      query.set("min_score", String(form.get("min_score")));
+    } else {
+      query.set("start", String(form.get("start")));
+    }
     setBusy(true);
     setError("");
     try {
@@ -226,7 +236,7 @@ function CreateClip({ session, initialTemplate }: { session: Session; initialTem
     finally { setBusy(false); }
   }
 
-  return <><PageTitle title="Crear clips" copy="Selecciona un fragmento de tu MP4 y configura su exportación."/>
+  return <><PageTitle title="Crear clips" copy="Detecta momentos automáticamente o recorta un tramo de tu MP4."/>
     <div className="create-grid"><form className="panel create-panel" onSubmit={submit}>
       <div className="section-heading"><span className="tile-icon blue"><UploadCloud size={19}/></span><div><h2>Archivo de origen</h2><p>MP4 · Hasta {session.max_upload_mb} MB y {session.max_source_seconds} s</p></div></div>
       <input className="sr-only" ref={fileInput} type="file" accept="video/mp4,.mp4" tabIndex={-1} aria-label="Archivo de origen" onChange={event => choose(event.target.files?.[0])}/>
@@ -240,7 +250,13 @@ function CreateClip({ session, initialTemplate }: { session: Session; initialTem
       <fieldset disabled={busy}><legend>Configuración del clip</legend>
         <div className="form-grid">
           <label className="wide">Título<input name="title" required maxLength={180} value={title} onChange={event => setTitle(event.target.value)}/></label>
-          <label>Inicio (segundos)<input name="start" type="number" min="0" max={session.max_source_seconds - 1} step="0.1" defaultValue="0" required/></label>
+          <label className="wide">Selección de momentos<select value={mode} onChange={event => setMode(event.target.value as Job["mode"])}>
+            <option value="automatic">Detectar automáticamente</option><option value="manual">Elegir inicio manualmente</option>
+          </select></label>
+          {mode === "automatic" ? <>
+            <label>Máximo de clips<input name="max_clips" type="number" min="1" max={session.max_auto_clips} defaultValue={Math.min(3, session.max_auto_clips)} required/></label>
+            <label>Umbral de selección (1–100)<input name="min_score" type="number" min="1" max="100" defaultValue="55" required/></label>
+          </> : <label>Inicio (segundos)<input name="start" type="number" min="0" max={session.max_source_seconds - 1} step="0.1" defaultValue="0" required/></label>}
           <label>Duración<select name="duration" defaultValue="30">{[15, 30, 45, 60].map(value => <option key={value} value={value}>{value} segundos</option>)}</select></label>
           <label>Formato<select name="aspect" defaultValue="9:16"><option value="9:16">9:16 · Vertical</option><option value="16:9">16:9 · Horizontal</option><option value="1:1">1:1 · Cuadrado</option></select></label>
           <label>Resolución<select name="resolution" defaultValue="720"><option value="720">720p</option>{session.max_resolution >= 1080 && <option value="1080">1080p</option>}</select></label>
@@ -249,7 +265,7 @@ function CreateClip({ session, initialTemplate }: { session: Session; initialTem
         <label className="checkbox"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}/> Tengo permiso para procesar este video.</label>
       </fieldset>
       <div aria-live="polite">{error && <Notice text={error}/>}</div>
-      <Button disabled={!file || !confirmed || busy}>{busy ? <LoaderCircle className="spin" size={17}/> : <Scissors size={17}/>} {busy ? "Subiendo archivo…" : "Generar clip"}</Button>
+      <Button disabled={!file || !confirmed || busy}>{busy ? <LoaderCircle className="spin" size={17}/> : <Scissors size={17}/>} {busy ? "Subiendo archivo…" : mode === "automatic" ? "Detectar y generar clips" : "Generar clip"}</Button>
     </form><div className="stack"><SourceForm onUpload={() => fileInput.current?.click()}/>
       {file && preview && <section className="panel preview"><h2>Vista previa del video de origen</h2><video controls playsInline preload="metadata" src={preview}/></section>}</div></div></>;
 }
@@ -272,7 +288,7 @@ function JobDetails({ id }: { id: string }) {
         if (!active) return;
         setJob(result);
         setError("");
-        if (!["ready", "failed"].includes(result.status)) timer = window.setTimeout(load, 3000);
+        if (!["ready", "failed", "no_matches"].includes(result.status)) timer = window.setTimeout(load, 3000);
       } catch (error) {
         if (active) {
           setError((error as Error).message);
@@ -284,30 +300,46 @@ function JobDetails({ id }: { id: string }) {
     return () => { active = false; window.clearTimeout(timer); };
   }, [id]);
 
-  async function getMedia(download: boolean) {
+  async function getMedia(download: boolean, clip = 1) {
     setMediaError("");
     try {
-      const result = await api<{ url: string }>(`jobs/${id}/media?download=${download}`);
+      const result = await api<{ url: string }>(`jobs/${id}/media?download=${download}&clip=${clip}`);
       if (download) window.location.assign(result.url);
       else setMedia(result.url);
     } catch (error) { setMediaError((error as Error).message); }
   }
-  const stages: Status[] = ["uploading", "queued", "validating", "rendering", "saving", "ready"];
+  const automatic = job?.mode === "automatic";
+  const stages: Status[] = ["uploading", "queued", "validating"];
+  if (automatic) stages.push("analyzing");
+  stages.push("rendering", "saving", "ready");
+  const currentStage = job?.status === "no_matches" ? "analyzing" : job?.status;
+  const reached = currentStage ? stages.indexOf(currentStage) : -1;
   return <><Link href={href("clips")} className="text-link back"><ArrowLeft size={16}/> Mis clips</Link>
     <PageTitle title={job?.title ?? "Progreso del clip"} copy="Seguimiento por etapas del procesamiento."/>
     {error && <Notice text={error}/>}
     {!job && !error && <p role="status">Consultando tarea…</p>}
     {job && <div className="create-grid"><section className="panel detail"><StatusBadge status={job.status}/>
-      <dl><div><dt>Inicio del fragmento</dt><dd>{job.start} s</dd></div><div><dt>Duración</dt><dd>{job.duration} s</dd></div>
+      <dl>{automatic ? <div><dt>Clips generados</dt><dd>{job.clips.length}</dd></div>
+        : <div><dt>Inicio del fragmento</dt><dd>{job.start} s</dd></div>}
+        <div><dt>Duración por clip</dt><dd>{job.duration} s</dd></div>
         <div><dt>Formato</dt><dd>{job.aspect} · {job.resolution}p</dd></div><div><dt>Creado</dt><dd>{date(job.created_at)}</dd></div></dl>
       {job.error && <Notice text={job.error}/>}
+      {job.status === "no_matches" && <Notice text={`Ningún tramo alcanzó el umbral de ${job.min_score}/100. Puedes probar otro video o ajustar el umbral.`}/>}
       {job.status === "ready" && (job.deleted_at ? <Notice text="El MP4 temporal ha caducado. El historial sigue disponible."/>
-        : <><div className="detail-actions"><Button onClick={() => getMedia(true)}><ArrowDownToLine size={17}/> Descargar MP4</Button>
-          <Button variant="outline" onClick={() => getMedia(false)}>Reproducir</Button></div>
+        : <>{automatic ? <ol className="highlight-results">{job.clips.map(clip => <li key={clip.number}>
+            <h3>Clip {clip.number}</h3>
+            <p>{clip.start}–{clip.start + job.duration} s · Puntuación estimada {clip.score}/100</p>
+            <div className="detail-actions">
+              <Button onClick={() => getMedia(true, clip.number)}><ArrowDownToLine size={17}/> Descargar MP4</Button>
+              <Button variant="outline" onClick={() => getMedia(false, clip.number)}>Reproducir</Button>
+            </div>
+          </li>)}</ol> : <div className="detail-actions">
+          <Button onClick={() => getMedia(true)}><ArrowDownToLine size={17}/> Descargar MP4</Button>
+          <Button variant="outline" onClick={() => getMedia(false)}>Reproducir</Button></div>}
           {mediaError && <Notice text={mediaError}/>}
           {media && <video src={media} controls playsInline preload="metadata"/>}</>)}
     </section><section className="panel detail"><h2>Etapas</h2><ol className="stages">{stages.map((stage, index) =>
-      <li key={stage} className={index <= stages.indexOf(job.status) ? "reached" : ""}><i/>{states[stage]}</li>)}</ol></section></div>}
+      <li key={stage} className={index <= reached ? "reached" : ""}><i/>{states[stage]}</li>)}</ol></section></div>}
   </>;
 }
 

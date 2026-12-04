@@ -1,19 +1,23 @@
 import asyncio
 import logging
+import re
 from datetime import timedelta
 from tempfile import TemporaryFile
 from typing import Literal
 from uuid import UUID
 
+from botocore.exceptions import ClientError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, func, select, text
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from .config import auth_settings, settings
-from .db import Job, Session, now
+from .db import ACTIVE_STATES, Job, Session, now
 from .queue import celery
 from .security import COOKIE, SESSION_SECONDS, require_action, require_session, signer, verify_password
 from .sources import SourceRequest, identify
@@ -47,6 +51,9 @@ class ClipOptions(BaseModel):
     aspect: Literal["9:16", "16:9", "1:1"] = "9:16"
     resolution: int = 720
     template: Literal["original", "center"] = "original"
+    mode: Literal["manual", "automatic"] = "manual"
+    max_clips: int = Field(default=3, ge=1, le=20)
+    min_score: int = Field(default=55, ge=1, le=100)
 
     @field_validator("duration")
     @classmethod
@@ -66,6 +73,7 @@ class ClipOptions(BaseModel):
 def serialize(job):
     return {key: getattr(job, key) for key in (
         "id", "title", "status", "start", "duration", "aspect", "resolution", "template",
+        "mode", "clips", "max_clips", "min_score",
         "input_bytes", "output_bytes", "error", "created_at", "started_at", "finished_at", "deleted_at",
     )}
 
@@ -97,7 +105,8 @@ def logout(response: Response):
 @app.get("/api/session", dependencies=session_required)
 def session():
     return {"authenticated": True, "max_upload_mb": cfg.max_upload_mb,
-            "max_source_seconds": cfg.max_source_seconds, "max_resolution": cfg.max_resolution}
+            "max_source_seconds": cfg.max_source_seconds, "max_resolution": cfg.max_resolution,
+            "max_auto_clips": cfg.max_auto_clips}
 
 
 @app.post("/api/sources/check", dependencies=write_required)
@@ -113,12 +122,14 @@ def reserve(options):
         if db.bind.dialect.name == "postgresql":
             db.execute(text("select pg_advisory_xact_lock(37254485)"))
         active = db.scalar(select(func.count()).select_from(Job).where(
-            Job.status.in_(["uploading", "queued", "validating", "rendering", "saving"])))
+            Job.status.in_(ACTIVE_STATES)))
         recent = db.scalar(select(func.count()).select_from(Job).where(Job.created_at >= now() - timedelta(days=1)))
         if active >= cfg.max_active_jobs or recent >= cfg.max_daily_jobs:
             raise HTTPException(429, "Se alcanzó el límite de procesamiento. Vuelve a intentarlo más tarde.")
         if options.resolution > cfg.max_resolution or options.start >= cfg.max_source_seconds:
             raise HTTPException(422, "La resolución o el inicio supera el límite de esta instalación.")
+        if options.mode == "automatic" and options.max_clips > cfg.max_auto_clips:
+            raise HTTPException(422, f"Puedes generar hasta {cfg.max_auto_clips} clips por video.")
         job = Job(status="uploading", **options.model_dump(exclude={"authorized"}))
         db.add(job)
         db.flush()
@@ -196,17 +207,60 @@ def get_job(id: UUID):
         return serialize(job)
 
 
-@app.get("/api/jobs/{id}/media", dependencies=session_required)
-def get_media(id: UUID, download: bool = False):
+def media_key(id, clip):
     with Session() as db:
         job = db.get(Job, str(id))
         if not job or job.status != "ready" or job.deleted_at or not job.output_bytes:
             raise HTTPException(404, "El archivo temporal ya no está disponible.")
-        params = {"Bucket": cfg.s3_bucket, "Key": job.output_key}
-        if download:
-            params["ResponseContentDisposition"] = f'attachment; filename="clipflow-{job.id}.mp4"'
-        url = signing_storage().generate_presigned_url("get_object", Params=params, ExpiresIn=300)
-        return {"url": url}
+        if job.mode == "automatic" and any(entry["number"] == clip for entry in job.clips):
+            return job.clip_key(clip), f"clipflow-{job.id}-{clip}.mp4"
+        if job.mode == "manual" and clip == 1:
+            return job.output_key, f"clipflow-{job.id}.mp4"
+        raise HTTPException(404, "Clip no encontrado.")
+
+
+@app.get("/api/jobs/{id}/media", dependencies=session_required)
+def get_media(id: UUID, download: bool = False, clip: int = Query(1, ge=1, le=20)):
+    key, filename = media_key(id, clip)
+    if cfg.serve_media_through_api:
+        return {"url": f"/api/jobs/{id}/file?clip={clip}&download={str(download).lower()}"}
+    params = {"Bucket": cfg.s3_bucket, "Key": key}
+    if download:
+        params["ResponseContentDisposition"] = f'attachment; filename="{filename}"'
+    url = signing_storage().generate_presigned_url("get_object", Params=params, ExpiresIn=300)
+    return {"url": url}
+
+
+@app.get("/api/jobs/{id}/file", dependencies=session_required)
+def stream_media(id: UUID, request: Request, download: bool = False, clip: int = Query(1, ge=1, le=20)):
+    if not cfg.serve_media_through_api:
+        raise HTTPException(404, "Ruta de reproducción no disponible.")
+    key, filename = media_key(id, clip)
+    params = {"Bucket": cfg.s3_bucket, "Key": key}
+    requested_range = request.headers.get("range")
+    if requested_range:
+        if not re.fullmatch(r"bytes=(?:[0-9]{1,18}-[0-9]{0,18}|-[0-9]{1,18})", requested_range):
+            raise HTTPException(416, "Rango de reproducción no válido.")
+        params["Range"] = requested_range
+    try:
+        item = storage().get_object(**params)
+    except ClientError as exc:
+        code = exc.response["Error"]["Code"]
+        if code in ("NoSuchKey", "404"):
+            raise HTTPException(404, "El archivo temporal ya no está disponible.") from None
+        if code == "InvalidRange":
+            raise HTTPException(416, "Rango de reproducción no válido.") from None
+        logger.exception("Media stream unavailable for job %s", id)
+        raise HTTPException(503, "El almacenamiento temporal no está disponible.") from None
+    body = item["Body"]
+    headers = {"Content-Length": str(item["ContentLength"]), "Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    if "ContentRange" in item:
+        headers["Content-Range"] = item["ContentRange"]
+    return StreamingResponse(body.iter_chunks(chunk_size=256 * 1024), media_type="video/mp4",
+                             status_code=206 if "ContentRange" in item else 200, headers=headers,
+                             background=BackgroundTask(body.close))
 
 
 @app.get("/api/stats", dependencies=session_required)
@@ -215,11 +269,13 @@ def stats():
         counts = dict(db.execute(select(Job.status, func.count()).group_by(Job.status)).all())
         output = case((Job.deleted_at.is_(None), Job.output_bytes), else_=0)
         size = db.scalar(select(func.sum(Job.input_bytes + output))) or 0
+        clip_count = case((Job.mode == "automatic", func.json_array_length(Job.clips)), else_=1)
+        generated = db.scalar(select(func.sum(clip_count)).where(Job.status == "ready")) or 0
         completed = db.execute(select(Job.started_at, Job.finished_at).where(
             Job.status == "ready", Job.started_at.is_not(None), Job.finished_at.is_not(None))).all()
     average = round(sum((end - start).total_seconds() for start, end in completed) / len(completed), 1) if completed else None
-    return {"generated": counts.get("ready", 0), "failed": counts.get("failed", 0),
-            "active": sum(counts.get(state, 0) for state in ("uploading", "queued", "validating", "rendering", "saving")),
+    return {"generated": generated, "failed": counts.get("failed", 0),
+            "active": sum(counts.get(state, 0) for state in ACTIVE_STATES),
             "storage_bytes": size, "average_seconds": average,
             "streamers": 0, "live": 0, "published": 0,
             "by_platform": {"Facebook": 0, "Instagram": 0, "YouTube": 0}}

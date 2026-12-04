@@ -12,6 +12,7 @@ x-backend-env: &backend-env
   MAX_SOURCE_SECONDS: ${MAX_SOURCE_SECONDS:-600}
   MAX_ACTIVE_JOBS: ${MAX_ACTIVE_JOBS:-3}
   MAX_DAILY_JOBS: ${MAX_DAILY_JOBS:-25}
+  MAX_AUTO_CLIPS: ${MAX_AUTO_CLIPS:-5}
   MAX_RESOLUTION: ${MAX_RESOLUTION:-1080}
   FFMPEG_THREADS: ${FFMPEG_THREADS:-2}
   RETENTION_HOURS: ${RETENTION_HOURS:-24}
@@ -35,6 +36,7 @@ services:
       APP_SECRET: ${APP_SECRET:?Define APP_SECRET}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Define ADMIN_PASSWORD}
       S3_PUBLIC_ENDPOINT_URL: http://localhost:8333
+      SERVE_MEDIA_THROUGH_API: ${SERVE_MEDIA_THROUGH_API:-false}
       COOKIE_SECURE: "false"
     depends_on:
       db:
@@ -53,8 +55,11 @@ services:
     build:
       context: .
       dockerfile: infra/worker.Dockerfile
+      args:
+        INSTALL_WHISPER: ${INSTALL_WHISPER:-false}
     environment:
       <<: *backend-env
+      WHISPER_MODEL: ${WHISPER_MODEL:-}
     depends_on:
       api:
         condition: service_healthy

@@ -2,6 +2,10 @@
 
 Los conectores de validación de enlaces extraen un identificador cuando el formato lo permite. Para un video o directo específico de YouTube, ClipFlow muestra el reproductor oficial y permite elegir un tramo inicial y su duración. YouTube controla si el video se puede insertar y si el directo permite retroceder. Para exportar un MP4 se necesita un archivo de origen, que puede cargarse desde Crear clips.
 
+La detección automática del MP4 ejecuta el análisis de audio y cambios visuales en el worker, ordena candidatos por puntuación y omite los que se solapan o quedan por debajo del umbral. Si no supera el umbral ningún tramo, se guarda el resultado sin exportaciones. Las puntuaciones son estimaciones locales de actividad.
+
+En un worker con capacidad suficiente, `INSTALL_WHISPER=true` y `WHISPER_MODEL=tiny` habilitan la detección de voz y el ajuste de los límites a partir de la transcripción. Deja estas variables sin activar en workers de 512 MB. Se puede indicar un modelo compatible local. Si no se carga, el worker registra el fallo y usa las señales audiovisuales.
+
 | Plataforma | Capacidades de Fase 1 | Trabajo pendiente |
 | --- | --- | --- |
 | YouTube y YouTube Live | Identificación del enlace, reproductor integrado y vista de fragmentos por tiempo | Metadatos autorizados, detección automática y flujos para fuentes de video autorizadas |

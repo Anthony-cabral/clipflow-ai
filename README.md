@@ -11,7 +11,7 @@ Estudio web privado de clips en español. La Fase 1 procesa archivos MP4 con un 
 - Video original con fondo desenfocado o recorte centrado. Salida H.264, audio AAC si existe una pista de audio y MP4 de inicio rápido. La configuración define si se permite 1080p.
 - Cola persistida en PostgreSQL, etapas reales, historial, reproducción, descarga y métricas de actividad registradas. El entorno local puede usar `SERVE_MEDIA_THROUGH_API=true` para servir los clips con la sesión del estudio cuando S3 solo es accesible desde la API.
 - Almacenamiento privado S3. El origen se retira al terminar el trabajo, y el MP4 exportado expira tras el período configurado. Celery Beat recupera trabajos en cola y limpia archivos de tareas terminales.
-- **Videos automáticos** elige un tema al abrir la sección, narra en español y exporta una historia vertical con escenas ilustradas y subtítulos por tramo. Genera un episodio al día por instalación. Usa la API de Wikipedia como fuente de temas y relatos propios si la búsqueda no devuelve un artículo adecuado.
+- **Videos automáticos** elige un tema al abrir la sección, narra en español y exporta una historia vertical con ilustraciones animadas y subtítulos por tramo. Las ilustraciones cambian según el tema y se animan junto con la narración. Genera un episodio al día por instalación y usa la API de Wikipedia para buscar temas.
 
 El análisis semántico avanzado, los subtítulos, los diseños con regiones, la importación directa de enlaces, el monitoreo, OAuth y la publicación están planificados en [PLAN.md](PLAN.md).
 

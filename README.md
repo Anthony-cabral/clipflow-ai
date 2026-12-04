@@ -11,6 +11,7 @@ Estudio web privado de clips en español. La Fase 1 procesa archivos MP4 con un 
 - Video original con fondo desenfocado o recorte centrado. Salida H.264, audio AAC si existe una pista de audio y MP4 de inicio rápido. La configuración define si se permite 1080p.
 - Cola persistida en PostgreSQL, etapas reales, historial, reproducción, descarga y métricas de actividad registradas. El entorno local puede usar `SERVE_MEDIA_THROUGH_API=true` para servir los clips con la sesión del estudio cuando S3 solo es accesible desde la API.
 - Almacenamiento privado S3. El origen se retira al terminar el trabajo, y el MP4 exportado expira tras el período configurado. Celery Beat recupera trabajos en cola y limpia archivos de tareas terminales.
+- **Videos automáticos** elige un tema al abrir la sección, narra en español y exporta una historia vertical con escenas ilustradas y subtítulos por tramo. Genera un episodio al día por instalación. Usa la API de Wikipedia como fuente de temas y relatos propios si la búsqueda no devuelve un artículo adecuado.
 
 El análisis semántico avanzado, los subtítulos, los diseños con regiones, la importación directa de enlaces, el monitoreo, OAuth y la publicación están planificados en [PLAN.md](PLAN.md).
 
@@ -25,6 +26,8 @@ docker compose ps
 ```
 
 Abre `http://localhost:3000/dashboard` e inicia sesión con `ADMIN_PASSWORD`. PostgreSQL y el almacenamiento S3 local de SeaweedFS usan volúmenes de Compose. Solo el frontend y el puerto S3 se enlazan a loopback. Para sustituir `POSTGRES_PASSWORD`, usa una contraseña apta para URLs o codifica sus caracteres reservados en `DATABASE_URL`.
+
+Para habilitar **Videos automáticos** en Compose, pon `INSTALL_STORIES=true` en `.env` antes de construir. La imagen del worker incluye la voz Piper al compilar. En Render agrega `INSTALL_STORIES=true` al worker y `STORIES_ENABLED=true` a la API, y vuelve a desplegar ambos. Para cambiar el día de corte, configura `STORY_TIMEZONE` en la API.
 
 Para una primera prueba puedes generar un MP4 sintético de 40 segundos y subirlo desde el panel.
 

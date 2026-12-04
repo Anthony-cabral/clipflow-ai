@@ -34,6 +34,8 @@ class Job(Base):
     max_clips: Mapped[int] = mapped_column(Integer, default=3)
     min_score: Mapped[int] = mapped_column(Integer, default=55)
     clips: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    story_day: Mapped[str | None] = mapped_column(String(10), index=True, unique=True)
+    story_source: Mapped[str | None] = mapped_column(String(300))
     input_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     output_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     error: Mapped[str | None] = mapped_column(String(300))

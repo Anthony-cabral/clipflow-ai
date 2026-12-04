@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     max_resolution: int = Field(default=1080, ge=720, le=1080)
     max_auto_clips: int = Field(default=5, ge=1, le=20)
     whisper_model: str = ""
+    stories_enabled: bool = False
+    story_timezone: str = "America/Santo_Domingo"
+    story_voice: str = "/opt/clipflow-voice/es_ES-davefx-medium.onnx"
     retention_hours: int = Field(default=24, ge=1)
     ffmpeg_threads: int = Field(default=2, ge=1, le=8)
 

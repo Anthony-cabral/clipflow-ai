@@ -37,6 +37,8 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Define ADMIN_PASSWORD}
       S3_PUBLIC_ENDPOINT_URL: http://localhost:8333
       SERVE_MEDIA_THROUGH_API: ${SERVE_MEDIA_THROUGH_API:-false}
+      STORIES_ENABLED: ${INSTALL_STORIES:-false}
+      STORY_TIMEZONE: ${STORY_TIMEZONE:-America/Santo_Domingo}
       COOKIE_SECURE: "false"
     depends_on:
       db:
@@ -57,6 +59,7 @@ services:
       dockerfile: infra/worker.Dockerfile
       args:
         INSTALL_WHISPER: ${INSTALL_WHISPER:-false}
+        INSTALL_STORIES: ${INSTALL_STORIES:-false}
     environment:
       <<: *backend-env
       WHISPER_MODEL: ${WHISPER_MODEL:-}

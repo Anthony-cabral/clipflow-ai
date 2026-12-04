@@ -13,6 +13,8 @@ from backend.clipflow.storage import storage
 
 from .highlights import find_highlights
 from .media import MediaError, inspect_video, render_clip
+from .story_topics import choose_story
+from .story_video import generate_story_video
 
 logger = logging.getLogger(__name__)
 cfg = settings()
@@ -35,10 +37,15 @@ def save_clip(job, source, target, video, *, start, key):
         source, target, video=video, start=start, duration=job.duration, aspect=job.aspect,
         resolution=job.resolution, template=job.template, threads=cfg.ffmpeg_threads,
     )
+    size = store_output(job, target, key)
+    target.unlink()
+    return size
+
+
+def store_output(job, target, key):
     transition(job.id, status="saving")
     size = target.stat().st_size
     storage().upload_file(str(target), cfg.s3_bucket, key, ExtraArgs={"ContentType": "video/mp4"})
-    target.unlink()
     return size
 
 
@@ -64,6 +71,18 @@ def render_job(job, source, target):
     return {"status": "ready", "output_bytes": output_bytes, "clips": clips}
 
 
+def render_daily_story(job, folder, target):
+    transition(job.id, status="analyzing")
+    with Session() as db:
+        recently_used = set(db.scalars(select(Job.title).where(Job.mode == "story", Job.status == "ready")
+                                       .order_by(Job.created_at.desc()).limit(30)))
+    story = choose_story(job.story_day, recently_used)
+    transition(job.id, status="rendering", title=story.title, story_source=story.source)
+    duration = generate_story_video(story, folder, target, cfg.story_voice, cfg.ffmpeg_threads)
+    size = store_output(job, target, job.output_key)
+    return {"status": "ready", "duration": duration, "output_bytes": size}
+
+
 @celery.task(name="clipflow.render")
 def render(id):
     with Session.begin() as db:
@@ -76,16 +95,20 @@ def render(id):
     try:
         with TemporaryDirectory(prefix="clipflow-") as folder:
             source, target = Path(folder) / "source.mp4", Path(folder) / "clip.mp4"
-            storage().download_file(cfg.s3_bucket, job.input_key, str(source))
-            result = render_job(job, source, target)
+            if job.mode == "story":
+                result = render_daily_story(job, Path(folder), target)
+            else:
+                storage().download_file(cfg.s3_bucket, job.input_key, str(source))
+                result = render_job(job, source, target)
         transition(id, **result, finished_at=now())
     except (MediaError, SoftTimeLimitExceeded) as exc:
         message = str(exc) if isinstance(exc, MediaError) else "Se alcanzó el límite de tiempo de procesamiento."
         transition(id, status="failed", error=message, finished_at=now())
     except Exception:
         logger.exception("Render failed for job %s", id)
-        transition(id, status="failed", error="No se pudo procesar o guardar el clip.", finished_at=now())
-    discard_input(job)
+        transition(id, status="failed", error="No se pudo procesar o guardar el video.", finished_at=now())
+    if job.input_bytes:
+        discard_input(job)
 
 
 @celery.task(name="clipflow.recover")

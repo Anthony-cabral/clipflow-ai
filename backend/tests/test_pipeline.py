@@ -24,6 +24,7 @@ from backend.clipflow.storage import storage
 from sqlalchemy.pool import StaticPool
 from workers import tasks
 from workers.media import dimensions
+from workers.story_topics import Story
 
 # Tests use an in-memory database shared by ASGI and the worker test thread.
 from sqlalchemy import create_engine
@@ -121,6 +122,48 @@ def test_automatic_batch_respects_threshold(client, monkeypatch, highlight_sourc
     assert job["clips"] == []
     assert job["output_bytes"] == 0
     assert client.get("/api/stats").json()["generated"] == 0
+
+
+def test_daily_story_queues_once_and_has_playable_media(client, monkeypatch):
+    queued = []
+    monkeypatch.setattr(main.cfg, "stories_enabled", True)
+    monkeypatch.setattr(main.cfg, "serve_media_through_api", True)
+    monkeypatch.setattr(main.celery, "send_task", lambda name, args: queued.append((name, args)))
+    story = Story("Una historia nueva", ("Primer momento.", "Segundo momento."), "https://es.wikipedia.org/?curid=123")
+    monkeypatch.setattr(tasks, "choose_story", lambda day, titles: story)
+
+    def generate(chosen, folder, target, voice, threads):
+        assert chosen == story
+        target.write_bytes(b"\0\0\0\x20ftyp")
+        return 30
+
+    monkeypatch.setattr(tasks, "generate_story_video", generate)
+    path = "/api/stories/today"
+    assert client.post(path, headers=action).status_code == 401
+    sign_in(client)
+    first = client.post(path, headers=action)
+    assert first.status_code == 202
+    id = first.json()["id"]
+    assert client.post(path, headers=action).json()["id"] == id
+    assert queued == [("clipflow.render", [id])]
+    tasks.render(id)
+    finished = client.post(path, headers=action).json()
+    assert (finished["title"], finished["status"], finished["duration"]) == (story.title, "ready", 30)
+    assert finished["story_source"] == story.source
+    assert client.get("/api/jobs").json() == []
+    file_url = client.get(f"/api/jobs/{id}/media").json()["url"]
+    assert client.get(file_url).content.endswith(b"ftyp")
+
+
+def test_story_falls_back_to_an_original(monkeypatch):
+    from workers import story_topics
+
+    monkeypatch.setattr(story_topics, "wikipedia_story", lambda query, recent_titles: None)
+    first = story_topics.choose_story("2026-12-04", set())
+    second = story_topics.choose_story("2026-12-04", {first.title})
+    assert first.source is None
+    assert second.title != first.title
+    assert all(len(line) <= 96 for line in second.lines)
 
 
 @pytest.mark.parametrize("url,platform", [

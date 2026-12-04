@@ -5,6 +5,7 @@ from datetime import timedelta
 from tempfile import TemporaryFile
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from botocore.exceptions import ClientError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -12,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, func, select, text
+from sqlalchemy.exc import IntegrityError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
@@ -74,6 +76,7 @@ def serialize(job):
     return {key: getattr(job, key) for key in (
         "id", "title", "status", "start", "duration", "aspect", "resolution", "template",
         "mode", "clips", "max_clips", "min_score",
+        "story_source",
         "input_bytes", "output_bytes", "error", "created_at", "started_at", "finished_at", "deleted_at",
     )}
 
@@ -106,7 +109,7 @@ def logout(response: Response):
 def session():
     return {"authenticated": True, "max_upload_mb": cfg.max_upload_mb,
             "max_source_seconds": cfg.max_source_seconds, "max_resolution": cfg.max_resolution,
-            "max_auto_clips": cfg.max_auto_clips}
+            "max_auto_clips": cfg.max_auto_clips, "stories_enabled": cfg.stories_enabled}
 
 
 @app.post("/api/sources/check", dependencies=write_required)
@@ -117,15 +120,22 @@ def check_source(body: SourceRequest):
         raise HTTPException(422, str(exc)) from None
 
 
+def lock_queue(db):
+    if db.bind.dialect.name == "postgresql":
+        db.execute(text("select pg_advisory_xact_lock(37254485)"))
+
+
+def check_queue_limits(db):
+    active = db.scalar(select(func.count()).select_from(Job).where(Job.status.in_(ACTIVE_STATES)))
+    recent = db.scalar(select(func.count()).select_from(Job).where(Job.created_at >= now() - timedelta(days=1)))
+    if active >= cfg.max_active_jobs or recent >= cfg.max_daily_jobs:
+        raise HTTPException(429, "Se alcanzó el límite de procesamiento. Vuelve a intentarlo más tarde.")
+
+
 def reserve(options):
     with Session.begin() as db:
-        if db.bind.dialect.name == "postgresql":
-            db.execute(text("select pg_advisory_xact_lock(37254485)"))
-        active = db.scalar(select(func.count()).select_from(Job).where(
-            Job.status.in_(ACTIVE_STATES)))
-        recent = db.scalar(select(func.count()).select_from(Job).where(Job.created_at >= now() - timedelta(days=1)))
-        if active >= cfg.max_active_jobs or recent >= cfg.max_daily_jobs:
-            raise HTTPException(429, "Se alcanzó el límite de procesamiento. Vuelve a intentarlo más tarde.")
+        lock_queue(db)
+        check_queue_limits(db)
         if options.resolution > cfg.max_resolution or options.start >= cfg.max_source_seconds:
             raise HTTPException(422, "La resolución o el inicio supera el límite de esta instalación.")
         if options.mode == "automatic" and options.max_clips > cfg.max_auto_clips:
@@ -134,6 +144,38 @@ def reserve(options):
         db.add(job)
         db.flush()
         return job
+
+
+def enqueue(id):
+    try:
+        celery.send_task("clipflow.render", args=[id])
+    except Exception:
+        logger.exception("Queue unavailable for job %s; scheduled recovery will retry", id)
+
+
+@app.post("/api/stories/today", status_code=202, dependencies=write_required)
+def today_story():
+    if not cfg.stories_enabled:
+        raise HTTPException(503, "El generador de historias no está habilitado en esta instalación.")
+    day = now().astimezone(ZoneInfo(cfg.story_timezone)).date().isoformat()
+    lookup = select(Job).where(Job.story_day == day)
+    try:
+        with Session.begin() as db:
+            lock_queue(db)
+            if existing := db.scalar(lookup):
+                return serialize(existing)
+            check_queue_limits(db)
+            job = Job(title="Video automático", status="queued", mode="story", story_day=day,
+                      start=0, duration=0, aspect="9:16", resolution=720, template="original")
+            db.add(job)
+            db.flush()
+    except IntegrityError:
+        with Session() as db:
+            if existing := db.scalar(lookup):
+                return serialize(existing)
+        raise
+    enqueue(job.id)
+    return serialize(job)
 
 
 def record_upload(id, size=0, error=None):
@@ -184,17 +226,15 @@ async def create_job(request: Request, options: ClipOptions = Query()):
         raise HTTPException(503, detail) from None
 
     data = await run_in_threadpool(record_upload, job.id, size)
-    try:
-        await run_in_threadpool(celery.send_task, "clipflow.render", args=[job.id])
-    except Exception:
-        logger.exception("Queue unavailable for job %s; scheduled recovery will retry", job.id)
+    await run_in_threadpool(enqueue, job.id)
     return data
 
 
 @app.get("/api/jobs", dependencies=session_required)
 def list_jobs(limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)):
     with Session() as db:
-        jobs = db.scalars(select(Job).order_by(Job.created_at.desc(), Job.id).offset(offset).limit(limit))
+        jobs = db.scalars(select(Job).where(Job.mode != "story")
+                          .order_by(Job.created_at.desc(), Job.id).offset(offset).limit(limit))
         return [serialize(job) for job in jobs]
 
 
@@ -214,7 +254,7 @@ def media_key(id, clip):
             raise HTTPException(404, "El archivo temporal ya no está disponible.")
         if job.mode == "automatic" and any(entry["number"] == clip for entry in job.clips):
             return job.clip_key(clip), f"clipflow-{job.id}-{clip}.mp4"
-        if job.mode == "manual" and clip == 1:
+        if job.mode in ("manual", "story") and clip == 1:
             return job.output_key, f"clipflow-{job.id}.mp4"
         raise HTTPException(404, "Clip no encontrado.")
 
@@ -270,7 +310,7 @@ def stats():
         output = case((Job.deleted_at.is_(None), Job.output_bytes), else_=0)
         size = db.scalar(select(func.sum(Job.input_bytes + output))) or 0
         clip_count = case((Job.mode == "automatic", func.json_array_length(Job.clips)), else_=1)
-        generated = db.scalar(select(func.sum(clip_count)).where(Job.status == "ready")) or 0
+        generated = db.scalar(select(func.sum(clip_count)).where(Job.status == "ready", Job.mode != "story")) or 0
         completed = db.execute(select(Job.started_at, Job.finished_at).where(
             Job.status == "ready", Job.started_at.is_not(None), Job.finished_at.is_not(None))).all()
     average = round(sum((end - start).total_seconds() for start, end in completed) / len(completed), 1) if completed else None

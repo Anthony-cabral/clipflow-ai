@@ -107,6 +107,8 @@ p { color: var(--muted); line-height: 1.55; }
 .youtube-preview p { font-size: 12px; }
 .youtube-preview .text-link { justify-self: start; }
 .youtube-range { display: grid; gap: 8px; }
+.story-view { display: grid; justify-items: start; gap: 14px; padding: 18px; max-width: 570px; }
+.story-view video { width: min(100%, 385px); max-height: 69vh; background: #080d19; border-radius: 12px; }
 .highlight-results { list-style: none; display: grid; gap: 12px; margin: 0; padding: 0; }
 .highlight-results li { border: 1px solid var(--border); border-radius: 9px; padding: 12px; }
 .highlight-results h3 { font-size: 14px; font-weight: 720; }

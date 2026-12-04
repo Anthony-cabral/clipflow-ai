@@ -15,6 +15,7 @@ import { YouTubePreview } from "./youtube-preview";
 const navigation = [
   { label: "Dashboard", path: "", icon: LayoutDashboard },
   { label: "Crear clips", path: "crear", icon: Scissors },
+  { label: "Videos automáticos", path: "historias", icon: Video },
   { label: "Directos en vivo", path: "directos", icon: Radio },
   { label: "Streamers monitoreados", path: "streamers", icon: UsersRound },
   { label: "Mis clips", path: "clips", icon: Film },
@@ -35,7 +36,8 @@ type Status = keyof typeof states;
 type Highlight = { number: number; start: number; score: number };
 type Job = {
   id: string; title: string; status: Status; start: number; duration: number; aspect: string;
-  mode: "manual" | "automatic"; clips: Highlight[]; min_score: number;
+  mode: "manual" | "automatic" | "story"; clips: Highlight[]; min_score: number;
+  story_source: string | null;
   resolution: number; template: string; input_bytes: number; output_bytes: number; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null; deleted_at: string | null;
 };
@@ -43,7 +45,7 @@ type Stats = {
   generated: number; failed: number; active: number; storage_bytes: number; average_seconds: number | null;
   live: number; published: number; streamers: number; by_platform: Record<string, number>;
 };
-type Session = { max_upload_mb: number; max_source_seconds: number; max_resolution: number; max_auto_clips: number };
+type Session = { max_upload_mb: number; max_source_seconds: number; max_resolution: number; max_auto_clips: number; stories_enabled: boolean };
 const platforms = [
   { name: "Facebook", icon: Facebook, copy: "Páginas de Facebook y publicación de Reels", color: "blue" },
   { name: "Instagram", icon: Instagram, copy: "Cuentas profesionales y publicación de Reels", color: "purple" },
@@ -195,7 +197,7 @@ function CreateClip({ session, initialTemplate }: { session: Session; initialTem
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [mode, setMode] = useState<Job["mode"]>("automatic");
+  const [mode, setMode] = useState<"manual" | "automatic">("automatic");
 
   useEffect(() => {
     if (!file) return;
@@ -250,7 +252,7 @@ function CreateClip({ session, initialTemplate }: { session: Session; initialTem
       <fieldset disabled={busy}><legend>Configuración del clip</legend>
         <div className="form-grid">
           <label className="wide">Título<input name="title" required maxLength={180} value={title} onChange={event => setTitle(event.target.value)}/></label>
-          <label className="wide">Selección de momentos<select value={mode} onChange={event => setMode(event.target.value as Job["mode"])}>
+          <label className="wide">Selección de momentos<select value={mode} onChange={event => setMode(event.target.value === "manual" ? "manual" : "automatic")}>
             <option value="automatic">Detectar automáticamente</option><option value="manual">Elegir inicio manualmente</option>
           </select></label>
           {mode === "automatic" ? <>
@@ -272,6 +274,74 @@ function CreateClip({ session, initialTemplate }: { session: Session; initialTem
 
 function PageTitle({ title, copy }: { title: string; copy: string }) {
   return <div className="page-title"><h1>{title}</h1><p>{copy}</p></div>;
+}
+
+function AutomaticStories({ enabled }: { enabled: boolean }) {
+  const [job, setJob] = useState<Job>();
+  const [media, setMedia] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    let timer: number;
+    async function load(id?: string) {
+      try {
+        const latest = id
+          ? await api<Job>(`jobs/${id}`)
+          : await api<Job>("stories/today", json({}));
+        if (!active) return;
+        setJob(latest);
+        setError("");
+        if (latest.status === "ready" && !latest.deleted_at) {
+          const result = await api<{ url: string }>(`jobs/${latest.id}/media`);
+          if (active) setMedia(result.url);
+        } else if (latest.status !== "ready" && latest.status !== "failed") {
+          timer = window.setTimeout(() => load(latest.id), 2500);
+        }
+      } catch (failure) {
+        if (!active) return;
+        setError((failure as Error).message);
+        if (!(failure instanceof ApiError) || failure.status === 429 || failure.status >= 500) {
+          timer = window.setTimeout(() => load(id), 8000);
+        }
+      }
+    }
+    load();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [enabled]);
+
+  async function download() {
+    if (!job) return;
+    try {
+      const result = await api<{ url: string }>(`jobs/${job.id}/media?download=true`);
+      window.location.assign(result.url);
+    } catch (failure) { setError((failure as Error).message); }
+  }
+
+  const preparing = job?.status === "queued" || job?.status === "validating" || job?.status === "analyzing";
+  return <>
+    <PageTitle title="Videos automáticos" copy="Una historia nueva al día, elegida y narrada por ClipFlow."/>
+    <section className="panel story-view">
+      {!enabled && <Notice text="El generador de historias necesita configurar la voz del worker."/>}
+      {enabled && !job && !error && <p role="status">Buscando un tema…</p>}
+      {error && <Notice text={error}/>}
+      {job && <>
+        <h2>{job.title}</h2>
+        {job.status === "failed" && <Notice text={job.error ?? "No se pudo generar la historia."}/>}
+        {preparing && <p role="status">Buscando y preparando la historia…</p>}
+        {(job.status === "rendering" || job.status === "saving") && <p role="status">Creando voz, subtítulos y escenas…</p>}
+        {job.deleted_at && <Notice text="Este video ha caducado."/>}
+        {media && <>
+          <video src={media} aria-label={job.title} autoPlay controls playsInline preload="metadata"/>
+          <Button variant="outline" onClick={download}><ArrowDownToLine size={17}/> Descargar video</Button>
+        </>}
+        {job.story_source && <p>Texto adaptado de <a className="text-link" href={job.story_source}
+          target="_blank" rel="noopener noreferrer">Wikipedia</a> · <a className="text-link"
+          href="https://creativecommons.org/licenses/by-sa/4.0/deed.es"
+          target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a></p>}
+      </>}
+    </section>
+  </>;
 }
 
 function JobDetails({ id }: { id: string }) {
@@ -454,8 +524,8 @@ export default function Studio() {
     <aside id="studio-navigation" className={`sidebar ${menu ? "sidebar-open" : ""}`}>
       <Logo/><button className="mobile close-menu" aria-label="Cerrar menú" onClick={() => setMenu(false)}><X size={22}/></button>
       <nav aria-label="Navegación principal"><small>ESPACIO DE TRABAJO</small>
-        {navigation.map(({ label, path, icon: Icon }, index) => <div key={path}>
-          {index === 7 && <small className="nav-group">GESTIÓN</small>}
+        {navigation.map(({ label, path, icon: Icon }) => <div key={path}>
+          {path === "integraciones" && <small className="nav-group">GESTIÓN</small>}
           <Link aria-current={current === path ? "page" : undefined} className={`nav-link ${current === path ? "selected" : ""}`}
             href={href(path)} onClick={() => { setMenu(false); setOffset(0); }}><Icon size={17}/>{label}</Link>
         </div>)}
@@ -472,6 +542,7 @@ export default function Studio() {
         {dataError && <Notice text={dataError}/>}
         {current === "" && <Dashboard stats={stats} jobs={jobs}/>}
         {current === "crear" && <CreateClip key={parameter} session={session} initialTemplate={parameter}/>}
+        {current === "historias" && <AutomaticStories enabled={session.stories_enabled}/>}
         {current === "clips" && <><PageTitle title="Mis clips" copy="Accede a tus tareas y exportaciones."/><Jobs jobs={jobs} clips
           newer={offset > 0 ? () => setOffset(offset - 25) : undefined} older={more ? () => setOffset(offset + 25) : undefined}/></>}
         {current === "tarea" && <JobDetails key={parameter} id={parameter}/>}

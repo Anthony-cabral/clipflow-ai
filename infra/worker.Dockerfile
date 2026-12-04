@@ -9,6 +9,16 @@ RUN if [ "$INSTALL_WHISPER" = "true" ]; then pip install --no-cache-dir -r backe
 COPY --chown=clipflow:clipflow backend backend
 COPY --chown=clipflow:clipflow workers workers
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+ARG INSTALL_STORIES=false
+COPY backend/requirements-stories.txt backend/requirements-stories.txt
+RUN if [ "$INSTALL_STORIES" = "true" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core \
+      && rm -rf /var/lib/apt/lists/* \
+      && pip install --no-cache-dir -r backend/requirements-stories.txt \
+      && mkdir -p /opt/clipflow-voice \
+      && python -m piper.download_voices --download-dir /opt/clipflow-voice es_ES-davefx-medium \
+      && chown -R clipflow:clipflow /opt/clipflow-voice; \
+    fi
 RUN mkdir /schedule && chown clipflow:clipflow /schedule
 USER clipflow
 CMD ["celery", "-A", "backend.clipflow.queue:celery", "worker", "--loglevel=INFO", "--concurrency=1", "-B", "--schedule=/schedule/celerybeat-schedule"]
